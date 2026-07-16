@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScoreboardSync — Overlay 24s</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@600;700&family=Barlow+Semi+Condensed:wght@500;600&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    background: transparent;
+    overflow: hidden;
+    width: 1920px;
+    height: 1080px;
+    font-family: 'Rajdhani', sans-serif;
+  }
+
+  .shot-clock-wrap {
+    position: absolute;
+    top: 40px;
+    right: 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .shot-clock {
+    position: relative;
+    width: 180px;
+    height: 180px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .ring {
+    position: absolute;
+    top: 0; left: 0;
+    transform: rotate(-90deg);
+  }
+
+  .ring-bg {
+    fill: none;
+    stroke: rgba(0, 0, 0, 0.55);
+    stroke-width: 10;
+  }
+
+  .ring-fill {
+    fill: none;
+    stroke: #FF6B00;
+    stroke-width: 10;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.15s linear, stroke 0.3s ease;
+  }
+
+  .clock-face {
+    position: absolute;
+    width: 150px;
+    height: 150px;
+    border-radius: 50%;
+    background: linear-gradient(160deg, #14151A 0%, #05060A 100%);
+    border: 1px solid rgba(255, 107, 0, 0.25);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .clock-value {
+    font-size: 76px;
+    font-weight: 700;
+    color: #FF6B00;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 0 20px rgba(255, 107, 0, 0.4);
+  }
+
+  .clock-label {
+    font-family: 'Barlow Semi Condensed', sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 3px;
+    color: rgba(255, 255, 255, 0.4);
+    text-transform: uppercase;
+    margin-top: 2px;
+  }
+
+  .shot-clock.warning .ring-fill { stroke: #FF2D2D; }
+  .shot-clock.warning .clock-value {
+    color: #FF2D2D;
+    text-shadow: 0 0 24px rgba(255, 45, 45, 0.6);
+    animation: pulse 0.5s infinite;
+  }
+
+  .shot-clock.paused .clock-value { opacity: 0.55; }
+
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.08); }
+  }
+
+  .status-dot {
+    position: absolute;
+    top: 8px; right: 8px;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #FF2D2D;
+    transition: background 0.3s;
+  }
+  .status-dot.connected { background: #2ECC40; }
+</style>
+</head>
+<body>
+
+<div class="shot-clock-wrap">
+  <div class="shot-clock" id="clock">
+    <svg class="ring" width="180" height="180">
+      <circle class="ring-bg" cx="90" cy="90" r="82"></circle>
+      <circle class="ring-fill" id="ringFill" cx="90" cy="90" r="82"></circle>
+    </svg>
+    <div class="clock-face">
+      <div class="status-dot" id="statusDot"></div>
+      <div class="clock-value" id="clockValue">24</div>
+      <div class="clock-label">shot clock</div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   Overlay de 24 segundos — ScoreboardSync
+   O ESP32 e o relogio mestre. Este overlay apenas ESPELHA
+   o tempo recebido — nunca conta sozinho. Assim nunca descola.
+   ============================================================ */
+
+const WS_URL = "ws://localhost:8080";
+
+// ---------- ELEMENTOS ----------
+const clockEl  = document.getElementById('clock');
+const valueEl  = document.getElementById('clockValue');
+const ringEl   = document.getElementById('ringFill');
+const dotEl    = document.getElementById('statusDot');
+
+// ---------- CIRCULO ----------
+const RAIO = 82;
+const CIRCUNFERENCIA = 2 * Math.PI * RAIO;
+ringEl.style.strokeDasharray = CIRCUNFERENCIA;
+
+// ---------- ESTADO (recebido do ESP32) ----------
+let tempoRecebido = 24.0;   // ultimo tempo que o ESP32 mandou
+let rodando = false;
+let valorMax = 24;
+let ultimaAtualizacao = performance.now();
+
+// ---------- INTERPOLACAO SUAVE ----------
+// O ESP32 manda a cada 100ms. Entre uma mensagem e outra,
+// o overlay estima o tempo para o numero descer suave.
+function tick(agora) {
+  let tempoExibido = tempoRecebido;
+
+  if (rodando && tempoRecebido > 0) {
+    const decorrido = (agora - ultimaAtualizacao) / 1000;
+    tempoExibido = tempoRecebido - decorrido;
+    if (tempoExibido < 0) tempoExibido = 0;
+  }
+
+  desenhar(tempoExibido);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// ---------- DESENHO ----------
+function desenhar(tempo) {
+  valueEl.textContent = Math.ceil(tempo);
+
+  const fracao = tempo / valorMax;
+  ringEl.style.strokeDashoffset = CIRCUNFERENCIA * (1 - fracao);
+
+  if (tempo <= 5 && tempo > 0) {
+    clockEl.classList.add('warning');
+  } else {
+    clockEl.classList.remove('warning');
+  }
+
+  if (rodando) {
+    clockEl.classList.remove('paused');
+  } else {
+    clockEl.classList.add('paused');
+  }
+}
+
+// ---------- WEBSOCKET ----------
+let ws = null;
+
+function conectar() {
+  ws = new WebSocket(WS_URL);
+
+  ws.onopen = () => {
+    dotEl.classList.add('connected');
+  };
+
+  ws.onclose = () => {
+    dotEl.classList.remove('connected');
+    setTimeout(conectar, 2000);
+  };
+
+  ws.onerror = () => {
+    dotEl.classList.remove('connected');
+  };
+
+  ws.onmessage = (evento) => {
+    let dados;
+    try {
+      dados = JSON.parse(evento.data);
+    } catch (e) {
+      return;
+    }
+    receberEstado(dados);
+  };
+}
+
+// ---------- RECEBE O ESTADO DO ESP32 ----------
+function receberEstado(dados) {
+  if (typeof dados.tempo === 'number') {
+    tempoRecebido = dados.tempo;
+    ultimaAtualizacao = performance.now();
+
+    // Detecta se e um novo periodo (24 ou 14) para ajustar o anel
+    if (dados.tempo > valorMax || dados.tempo > 14.5) {
+      valorMax = 24;
+    } else if (dados.tempo > 12.5 && dados.tempo <= 14.5) {
+      valorMax = 14;
+    }
+  }
+
+  if (typeof dados.rodando === 'boolean') {
+    rodando = dados.rodando;
+  }
+}
+
+conectar();
+</script>
+</body>
+</html>
